@@ -1,0 +1,1 @@
+import axios from 'axios';export const api=axios.create({baseURL:'/api'});api.interceptors.request.use(c=>{const t=localStorage.getItem('arena_token');if(t)c.headers.Authorization=`Bearer ${t}`;return c;});export const message=e=>e.response?.data?.error||e.message||'Something went wrong';
