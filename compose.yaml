@@ -1,0 +1,13 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: quiz
+      POSTGRES_PASSWORD: quiz
+      POSTGRES_DB: quizarena
+    ports:
+      - '5432:5432'
+    volumes:
+      - quizdata:/var/lib/postgresql/data
+volumes:
+  quizdata:
