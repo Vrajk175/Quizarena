@@ -1,0 +1,1 @@
+{"name":"server","private":true,"type":"module","scripts":{"dev":"node --watch src/server.js","start":"node src/server.js","db:setup":"node src/database/setup.js","db:seed":"node seeds/seed.js"},"dependencies":{"express":"^4.21.2","socket.io":"^4.8.1","pg":"^8.13.3","bcryptjs":"^2.4.3","jsonwebtoken":"^9.0.2","dotenv":"^16.4.7","zod":"^3.24.2","cors":"^2.8.5"}}
