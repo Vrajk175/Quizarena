@@ -1,160 +1,433 @@
 # QuizArena
 
-**Challenge your mind. Compete in real time.** A live multiplayer quiz application for a full-stack engineering assessment. Hosts create multiple-choice quizzes and open rooms; authenticated players enter a code, answer within ten seconds, and compete on a persistent leaderboard.
+**Challenge your mind. Compete in real time.**
 
-## Features and architecture
+QuizArena is a real-time, multiplayer quiz application built for a full-stack engineering assessment. A host creates a quiz and opens a room; authenticated players join with a room code, answer timed multiple-choice questions, and compete on a leaderboard.
 
-React/Vite, React Router, Tailwind CSS, Lucide, Axios and React Hot Toast form the responsive client. Express, Socket.IO, Zod, bcryptjs, JWT and node-postgres provide the API, live signaling, authentication and storage. PostgreSQL is the source of truth. The client never determines eligibility or awarded points.
+The application uses React, Node.js, Socket.IO and PostgreSQL. The server is authoritative for quiz state, deadlines, answer validation and scoring.
+
+> **Assessment scope:** This repository describes a single-instance MVP. The 100,000-player architecture below is a proposed production scaling design, not a claim of measured capacity. The source has not been installed, built or exercised against a running PostgreSQL instance as part of this delivery.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Technology stack](#technology-stack)
+- [Architecture](#architecture)
+- [Repository structure](#repository-structure)
+- [Getting started](#getting-started)
+- [Environment configuration](#environment-configuration)
+- [Demo accounts and walkthrough](#demo-accounts-and-walkthrough)
+- [Database design](#database-design)
+- [Application API](#application-api)
+- [Socket.IO protocol](#socketio-protocol)
+- [Game lifecycle, scoring and recovery](#game-lifecycle-scoring-and-recovery)
+- [Scaling design: 100,000 concurrent players](#scaling-design-100000-concurrent-players)
+- [Current scope and limitations](#current-scope-and-limitations)
+- [GitHub submission](#github-submission)
+
+## Features
+
+### Host experience
+- Register or sign in with a host account.
+- Create quizzes with a title, description and multiple-choice questions.
+- Add four answer options per question and select the correct option.
+- Open a quiz room with a unique room code.
+- Start and end a quiz, and advance through its questions.
+- View participants and quiz standings.
+
+### Player experience
+- Register or sign in as a player.
+- Join a quiz using its room code.
+- Receive questions in real time.
+- Submit one answer per question within the ten-second deadline.
+- View answer reveals, scores and leaderboard standings.
+- Reconnect and recover saved progress from PostgreSQL.
+
+### Engineering features
+- React single-page application with responsive layouts.
+- Express REST API and authenticated Socket.IO connections.
+- PostgreSQL-backed users, quizzes, memberships, answers and scores.
+- Server-side deadline enforcement and score calculation.
+- Database constraints and transactions to protect answer integrity.
+- A deadline worker that can recover expired active questions after an application restart.
+
+## Technology stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | React, Vite, React Router, Tailwind CSS |
+| UI and notifications | Lucide React, React Hot Toast |
+| HTTP client | Axios |
+| Backend | Node.js, Express |
+| Real-time communication | Socket.IO |
+| Validation and security | Zod, bcryptjs, JSON Web Tokens |
+| Database | PostgreSQL, node-postgres (`pg`) |
+| Local database option | Docker Compose |
+
+## Architecture
 
 ```mermaid
 flowchart LR
-  A[Host browser] --> B[Express and Socket.IO]
-  C[Player browsers] --> B
-  B --> D[Game service and deadline worker]
-  D --> E[(PostgreSQL)]
-  B -->|Room events| A
-  B -->|Room events| C
+  H[Host browser] -->|REST and Socket.IO| S[Express API and Socket.IO]
+  P[Player browsers] -->|REST and Socket.IO| S
+  S --> G[Game services and deadline worker]
+  G --> DB[(PostgreSQL)]
+  S -->|Room-scoped events| H
+  S -->|Room-scoped events| P
 ```
 
-## Project structure
+PostgreSQL is the persistent source of truth. The backend owns quiz transitions, question deadlines, answer validation and awarded points. The browser displays the countdown but does not decide whether an answer is eligible or how many points it receives.
+
+Socket.IO room events are used as state-change notifications. Clients retrieve personalized state through the REST API when they receive those notifications; this avoids broadcasting private answer records or correct options to every player.
+
+## Repository structure
 
 ```text
 quizarena/
-  client/                  React application
-    src/components/        Shared UI and leaderboard
-    src/context/           Authentication
-    src/hooks/             Real-time state synchronization
-    src/pages/             Landing, dashboards, editor, game
-    src/services/          HTTP client
-  server/
-    src/config/            Environment configuration
-    src/database/          Pool, transactions and setup
-    src/middleware/        Auth and error helpers
-    src/routes/            REST API
-    src/services/          Game transitions and scoring
-    src/sockets/           Authenticated room signaling
-    migrations/            PostgreSQL schema
-    seeds/                 Demo accounts and quizzes
-  compose.yaml             Optional local PostgreSQL
-  .env.example
-  package.json
+├── client/
+│   └── src/
+│       ├── components/       # Shared UI and leaderboard components
+│       ├── context/          # Authentication context
+│       ├── hooks/            # Real-time state synchronization
+│       ├── pages/             # Landing, dashboards, editor and game pages
+│       └── services/          # HTTP client and API access
+├── server/
+│   ├── src/
+│   │   ├── config/            # Environment configuration
+│   │   ├── database/          # PostgreSQL pool and database helpers
+│   │   ├── middleware/        # Authentication and error handling
+│   │   ├── routes/             # REST API routes
+│   │   ├── services/           # Game transitions and scoring
+│   │   └── sockets/            # Authenticated Socket.IO handlers
+│   ├── migrations/             # PostgreSQL schema
+│   └── seeds/                  # Demo accounts and quizzes
+├── compose.yaml                # Optional local PostgreSQL service
+├── .env.example                # Environment variable template
+├── package.json                # Root scripts and dependencies
+└── README.md
 ```
 
-## Installation
+## Getting started
 
-Requirements: Node.js 22 LTS (or compatible Node 20.19+), npm, PostgreSQL 16 or compatible, optionally Docker Compose. From the repository root:
+### Prerequisites
+
+- Node.js 22 LTS, or a compatible Node.js 20.19+ release.
+- npm.
+- PostgreSQL 16 or a compatible PostgreSQL server.
+- Docker Compose is optional if you prefer to run the database locally with the supplied Compose configuration.
+
+### 1. Get the source code
+
+```bash
+git clone https://github.com/YOUR_USERNAME/quizarena.git
+cd quizarena
+```
+
+If you downloaded the source as a ZIP, extract it and open a terminal in the project root.
+
+### 2. Install dependencies
 
 ```bash
 npm install
+```
+
+### 3. Configure environment variables
+
+Copy the example file:
+
+```bash
 cp .env.example .env
-# Windows PowerShell: Copy-Item .env.example .env
-# Edit .env and replace JWT_SECRET with a long random secret.
+```
+
+On Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Edit `.env`. Set your PostgreSQL connection string and replace the example JWT secret with a long, random secret. See [Environment configuration](#environment-configuration).
+
+### 4. Start PostgreSQL
+
+If Docker Compose is available:
+
+```bash
 docker compose up -d db
+```
+
+Alternatively, start your existing PostgreSQL server and set `DATABASE_URL` to point to it.
+
+### 5. Initialize and seed the database
+
+Wait until PostgreSQL is accepting connections, then run:
+
+```bash
 npm run db:setup
 npm run db:seed
+```
+
+### 6. Start the application
+
+```bash
 npm run dev
 ```
 
-Open http://localhost:5173. API and Socket.IO are proxied to port 4000 by Vite. The database may instead be created on an existing PostgreSQL server; update DATABASE_URL accordingly. Wait for PostgreSQL to accept connections before running setup. For a single-origin production-style build:
+Open **http://localhost:5173**.
+
+The Vite development server proxies API and Socket.IO traffic to the backend on port `4000`. If you change the backend port, update the Vite proxy configuration accordingly.
+
+### Production-style build
+
+Build the client and start the server:
 
 ```bash
 npm run build
 npm start
 ```
 
-Open http://localhost:4000; set CLIENT_ORIGIN to the deployed origin. Use HTTPS in public deployments. Do not seed demo credentials in a public production database.
+Open **http://localhost:4000**. Set `CLIENT_ORIGIN` to the deployed client origin when the client and server are hosted separately. Use HTTPS for public deployments.
+
+> Do not seed the documented demo accounts into a public production database. Use unique credentials and a strong secret for any deployed environment.
+
+## Environment configuration
+
+The application reads the following variables:
 
 | Variable | Purpose |
 |---|---|
-| DATABASE_URL | PostgreSQL connection string |
-| JWT_SECRET | Random secret, minimum 32 characters |
-| PORT | API server port, default 4000; update Vite proxy if changed |
-| CLIENT_ORIGIN | Allowed browser origin |
-| DATABASE_SSL | Set true for verified TLS database connections |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `JWT_SECRET` | Random signing secret; use at least 32 characters |
+| `PORT` | API server port; defaults to `4000` |
+| `CLIENT_ORIGIN` | Allowed browser origin |
+| `DATABASE_SSL` | Set to `true` when using a database connection that requires verified TLS |
 
-## Demo accounts
+Keep real credentials in `.env` or your hosting provider's secret manager. Never commit `.env` or publish database passwords, JWT secrets or other credentials.
 
-All passwords: `ArenaDemo123!`.
+## Demo accounts and walkthrough
+
+The seed data provides the following accounts. The seeded password for each account is:
+
+**`ArenaDemo123!`**
 
 | Role | Email |
 |---|---|
-| Host | host@quiz.local |
-| Player | alex@quiz.local |
-| Player | maya@quiz.local |
-| Player | sam@quiz.local |
+| Host | `host@quiz.local` |
+| Player | `alex@quiz.local` |
+| Player | `maya@quiz.local` |
+| Player | `sam@quiz.local` |
 
-Two five-question quizzes are seeded. Sign in as host, open a quiz, copy its room code, and have players join from separate browser profiles. Start the quiz, submit answers, wait for the reveal, and advance until final results. Create a new quiz for another session; completed sessions remain available in history.
+Two quizzes with five questions each are included in the seed data.
+
+### Suggested demonstration flow
+
+1. Sign in using the host account.
+2. Open a seeded quiz and copy its room code.
+3. Open separate browser profiles or sessions for the player accounts.
+4. Sign in as each player and join using the room code.
+5. Start the quiz from the host account.
+6. Submit answers from the player sessions before the ten-second deadline.
+7. Wait for the answer reveal and leaderboard update.
+8. Advance through the remaining questions and view the final results.
+
+Create a new quiz for another session if needed. Completed sessions remain available in quiz history.
 
 ## Database design
 
-- `users`: unique email, password hash, role.
-- `quizzes`: host, room code, status, current question order, authoritative start and deadline timestamps.
-- `questions`: ordered questions, fixed ten-second duration.
-- `answer_options`: four choices per question, one correct option enforced by application validation and partial unique index.
-- `quiz_players`: unique user membership, persistent points, correctness and elapsed time.
-- `player_answers`: unique player/question pair, selected option, correctness, points and receipt time; composite foreign keys enforce matching quiz and question.
+The PostgreSQL schema uses the following main tables:
 
-Parameterized queries, indexes and transactions protect relational integrity. Shared quiz locks allow submissions to proceed concurrently while exclusive locks serialize phase changes. An insert with `ON CONFLICT DO NOTHING` awards points only if a new answer is inserted. The phase worker updates expired active questions to REVEAL even after an application restart.
-
-## API
-
-JSON requests; protected routes use `Authorization: Bearer <token>`. Errors return `{error: string}`.
-
-| Method | Path under /api | Purpose |
-|---|---|---|
-| GET | /health | Database connectivity |
-| POST | /auth/register | username, email, password, role |
-| POST | /auth/login | email, password |
-| GET | /auth/me | Current account |
-| GET/POST | /quizzes | List owned/joined quizzes or create |
-| GET/PUT | /quizzes/:id | Read metadata or edit before start |
-| POST | /quizzes/join | roomCode |
-| GET | /quizzes/code/:code | Authorized room lookup |
-| GET/POST | /quizzes/:id/questions | Host question list or append |
-| POST | /quizzes/:id/start, /quizzes/:id/end | Host transitions |
-| GET | /quizzes/:id/state | Personalized game snapshot |
-| GET | /quizzes/:id/my-progress | Saved score and current answer |
-| GET | /quizzes/:id/players, /quizzes/:id/leaderboard | Participant standings |
-
-Create/edit payload: `{title, description, questions:[{text, options:[string,string,string,string], correct:0}]}`. Correct is a zero-based option index. Append question accepts one question object. Player-facing question state excludes correct options until reveal.
-
-## Real-time protocol
-
-Socket handshake uses `auth: {token}`. Client operations use acknowledgements `{ok:true,data}` or `{ok:false,error}`. Join membership is created via REST before joining a socket room. Events carry quizId, and submissions also carry questionId and optionId. Host operations check ownership on every call.
-
-| Client event | Purpose |
+| Table | Responsibility |
 |---|---|
-| join_quiz / reconnect_player | Subscribe and restore personalized snapshot |
-| leave_quiz | Unsubscribe without deleting membership |
-| start_quiz / next_question / end_quiz | Authorized phase transitions |
-| submit_answer | Validate and persist one answer |
+| `users` | Accounts, unique email addresses, password hashes and roles |
+| `quizzes` | Host, room code, status, current question order, and authoritative start/deadline timestamps |
+| `questions` | Ordered questions and their ten-second duration |
+| `answer_options` | Four choices per question and the correct option |
+| `quiz_players` | Quiz membership, persistent score, correctness and elapsed time |
+| `player_answers` | Selected option, correctness, awarded points, elapsed time and answer receipt time |
 
-Server emits `lobby_updated`, `quiz_started`, `new_question`, `participation_updated`, `question_ended`, `leaderboard_updated`, `quiz_completed` and `error_message`. These are room-scoped invalidation signals; clients fetch personalized state over REST on receipt, with periodic fallback polling. This intentionally avoids broadcasting private answer records or correct options. Socket acknowledgements report accepted submissions. The implementation does not use separate player_joined/player_left/answer_result events; their UI effects are handled by state synchronization.
+### Data integrity
 
-## Timing, scoring and reconnecting
+- Foreign keys maintain relationships between users, quizzes, questions, options and answers.
+- Unique constraints prevent duplicate room codes, duplicate player membership and more than one answer per player per question.
+- Parameterized queries are used for database access.
+- Transactions protect answer submission and score updates.
+- Shared quiz locks allow answer submissions to proceed concurrently while exclusive locks serialize quiz phase transitions.
+- An insert using `ON CONFLICT DO NOTHING` awards points only when a new answer record is created.
+- A phase worker moves expired active questions to the reveal phase, including after an application restart.
 
-State phases are LOBBY → ACTIVE → REVEAL → ACTIVE (next question) or COMPLETED. A deadline worker closes expired rounds; the submission handler independently rejects answers at or after the persisted deadline regardless of worker timing. Timing uses server receipt time, not a client timestamp. Requests queued behind a phase transition can be rejected even if received shortly before the deadline. Correct scores are `round(500 + 500 × (1 − elapsed_ms/10000))`, clamped to 500–1000. Incorrect and unanswered questions earn zero. Ties are broken by lower total elapsed submission time, then stable membership ID. Accuracy divides correct answers by questions presented.
+## Application API
 
-On reconnect, JWT identifies the player and the server restores membership, active question, deadline, selected answer and score from PostgreSQL. No deadline is extended. Duplicate submissions return the original accepted option without awarding more points. A periodic snapshot refresh repairs missed room signals. Scores are persistent across socket disconnects and server restarts.
+Requests and responses use JSON. Protected routes require:
 
-## Design note: supporting 100,000 simultaneous players
+```http
+Authorization: Bearer <token>
+```
 
-The following six points are **future architecture**, not a claim that this MVP has been benchmarked or deployed at that scale.
+Errors use the response shape:
 
-1. **Horizontal scaling:** distribute Socket.IO connections across Node instances behind a load balancer; use sticky sessions for HTTP long-polling or websocket-only transport when appropriate. Partition rooms and avoid a single process bottleneck. Apply backpressure and bounded queues during the ten-second answer burst.
-2. **Distributed room communication:** add the Socket.IO Redis adapter for Pub/Sub across instances. Keep authoritative transitions in a transactional store; use versioned game events and durable state resync because Pub/Sub does not guarantee replay. Broadcast sanitized question payloads directly rather than trigger a REST fetch storm.
-3. **Leaderboard ranking:** maintain per-room Redis sorted sets from committed score updates; publish top-N plus personalized rank, not all 100,000 rows. Reconcile from PostgreSQL and use deterministic elapsed-time tie breaking.
-4. **PostgreSQL performance:** retain unique constraints, partition answer data by room/session where appropriate, pool connections through PgBouncer and batch independent writes. Use an outbox or durable ingestion queue to handle bursts with idempotent processing; acknowledge only durable acceptance. Capacity-plan database and network throughput.
-5. **Authoritative timing:** persist one question start/deadline and version, synchronize server clocks, and use one fenced scheduler per room. Capture trusted ingress receipt time and close only after all durably accepted in-window submissions are processed. Never rely on client clocks or reset deadlines on reconnect.
-6. **Persistent recovery:** use stable authenticated player identity and durable membership, score and answer records. Cache snapshots with version numbers, use bounded exponential backoff with jitter for reconnection and recover missed events from authoritative state. Load-test burst submissions and mass reconnections before claiming production capacity.
+```json
+{ "error": "Description of the error" }
+```
 
-## Known limitations
+The API is mounted under `/api`.
 
-Single-instance MVP; no Redis, distributed workers, or load testing. The room count represents joined members rather than exact online presence; no guest mode, rate limiting, refresh tokens, password recovery, or multi-session quiz templates. Full snapshots and polling are simple but unsuitable for very large rooms. Ten seconds is intentionally fixed to match the assessment. The supplied source has not been installed, built or exercised against a running PostgreSQL database in the generation environment, in keeping with the requested no-testing workflow. Dependency lockfile is generated by npm install. Review and run the application before public deployment.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| `GET` | `/health` | Check API/database connectivity |
+| `POST` | `/auth/register` | Register an account |
+| `POST` | `/auth/login` | Authenticate with email and password |
+| `GET` | `/auth/me` | Get the authenticated account |
+| `GET` / `POST` | `/quizzes` | List accessible quizzes or create a quiz |
+| `GET` / `PUT` | `/quizzes/:id` | Read quiz metadata or edit before the quiz starts |
+| `POST` | `/quizzes/join` | Join a quiz using `roomCode` |
+| `GET` | `/quizzes/code/:code` | Retrieve an authorized room lookup |
+| `GET` / `POST` | `/quizzes/:id/questions` | List questions for the host or append a question |
+| `POST` | `/quizzes/:id/start` | Host starts the quiz |
+| `POST` | `/quizzes/:id/end` | Host ends the quiz |
+| `GET` | `/quizzes/:id/state` | Retrieve a personalized game snapshot |
+| `GET` | `/quizzes/:id/my-progress` | Retrieve saved score and current answer |
+| `GET` | `/quizzes/:id/players` | Retrieve quiz participants |
+| `GET` | `/quizzes/:id/leaderboard` | Retrieve leaderboard standings |
 
-## Publish to GitHub
+### Quiz creation payload
 
-Create an empty public repository, then from this directory:
+The create/edit payload uses this structure:
+
+```json
+{
+  "title": "General Knowledge",
+  "description": "A short sample quiz",
+  "questions": [
+    {
+      "text": "Which planet is known as the Red Planet?",
+      "options": ["Earth", "Mars", "Jupiter", "Venus"],
+      "correct": 1
+    }
+  ]
+}
+```
+
+`correct` is a zero-based option index. The append-question endpoint accepts one question object. Player-facing question state does not include the correct option before the reveal phase.
+
+## Socket.IO protocol
+
+Socket.IO connections authenticate during the handshake using:
+
+```js
+{
+  auth: {
+    token: "<JWT>"
+  }
+}
+```
+
+Client operations use acknowledgements with one of these shapes:
+
+```json
+{ "ok": true, "data": {} }
+```
+
+```json
+{ "ok": false, "error": "Description of the error" }
+```
+
+A player joins a quiz through the REST API before subscribing to its Socket.IO room. Events include a `quizId`; answer submissions also include `questionId` and `optionId`. Host operations verify quiz ownership.
+
+### Client-to-server events
+
+| Event | Purpose |
+|---|---|
+| `join_quiz` / `reconnect_player` | Subscribe to a room and restore a personalized snapshot |
+| `leave_quiz` | Unsubscribe without deleting persistent membership |
+| `start_quiz` | Start a quiz; host authorization is required |
+| `next_question` | Advance the quiz; host authorization is required |
+| `submit_answer` | Validate and persist one answer |
+| `end_quiz` | End the quiz; host authorization is required |
+
+### Server-to-client events
+
+The server emits:
+
+- `lobby_updated`
+- `quiz_started`
+- `new_question`
+- `participation_updated`
+- `question_ended`
+- `leaderboard_updated`
+- `quiz_completed`
+- `error_message`
+
+These are room-scoped state-change notifications. Clients fetch their personalized state over REST when notified, with periodic fallback polling to recover missed signals. The implementation intentionally does not broadcast private answer records or correct options before reveal.
+
+The current implementation does not use separate `player_joined`, `player_left` or `answer_result` events; corresponding UI updates are handled through state synchronization and acknowledgements.
+
+## Game lifecycle, scoring and recovery
+
+### Quiz phases
+
+The game follows these phases:
+
+```text
+LOBBY → ACTIVE → REVEAL → ACTIVE (next question) → ... → COMPLETED
+```
+
+The server persists the question start time and deadline. A deadline worker closes expired questions. The answer submission handler independently checks the persisted deadline, so an answer is rejected at or after the deadline even if the worker has not yet run.
+
+Timing is based on server receipt time, not a timestamp supplied by the player's browser. Requests queued behind a phase transition may be rejected even if they were received shortly before the deadline.
+
+### Scoring
+
+For a correct answer:
+
+```text
+score = round(500 + 500 × (1 - elapsed_ms / 10000))
+```
+
+The awarded score is clamped to the range **500–1000**. Incorrect and unanswered questions earn zero points. The server calculates elapsed time and score; the client cannot award itself points.
+
+Leaderboard ordering is:
+1. Total score, descending.
+2. Total elapsed submission time, ascending.
+3. Stable membership ID as a deterministic final tie-breaker.
+
+Accuracy is calculated as correct answers divided by questions presented.
+
+### Reconnection
+
+On reconnect, the authenticated player's identity is used to restore quiz membership and retrieve the active question, persisted deadline, selected answer, score and leaderboard from PostgreSQL.
+
+Reconnection does not extend the deadline. Duplicate submissions return the previously accepted answer without awarding points again. Periodic state refresh helps recover missed room notifications. Scores and answers remain stored across socket disconnects and application restarts.
+
+## Scaling design: 100,000 concurrent players
+
+The following six points describe **future production architecture**. They are not implemented or load-tested in this single-instance MVP.
+
+1. **Horizontal scaling:** Run multiple Node.js instances behind a load balancer. Use sticky sessions for HTTP long-polling, or consider WebSocket-only transport where appropriate. Partition room workloads, apply backpressure and use bounded queues during the answer burst.
+2. **Distributed room communication:** Add the Socket.IO Redis adapter to distribute room events across instances. Keep authoritative game transitions in a transactional store. Use versioned events and state resynchronization because Pub/Sub does not provide durable replay.
+3. **Leaderboard ranking:** Maintain per-room Redis Sorted Sets from committed score updates. Publish top players and personalized ranks rather than sending all 100,000 rows. Reconcile cached rankings against PostgreSQL.
+4. **PostgreSQL performance:** Retain unique constraints, add appropriate indexes, use connection pooling (for example, PgBouncer), and batch independent writes. Consider partitioning answer data by room or session. Use an outbox or durable ingestion queue for bursts and idempotent processing.
+5. **Authoritative timing:** Persist one start time, deadline and version per question. Synchronize server clocks and use a fenced scheduler per room. Record trusted ingress receipt time and ensure durably accepted in-window submissions are processed before closing a question. Never rely on client clocks or extend deadlines after reconnect.
+6. **Persistent recovery:** Keep stable player identity, membership, score and answer records durable. Cache versioned snapshots, use bounded exponential backoff with jitter for reconnect attempts, and recover missed events from authoritative state. Load-test burst submissions and mass reconnections before making production-capacity claims.
+
+## Current scope and limitations
+
+This repository is a single-instance MVP intended to demonstrate the core assessment requirements.
+
+- Redis, distributed workers and multi-instance Socket.IO deployment are not included.
+- The application has not been load-tested for 100,000 concurrent players.
+- The displayed room count represents joined members, not necessarily exact online presence.
+- Guest mode, rate limiting, refresh tokens, password recovery and multi-session quiz templates are not included.
+- Full state snapshots and polling are intentionally simple and would need refinement for very large rooms.
+- The question duration is fixed at ten seconds to match the assessment.
+- The source has not been installed, built or exercised against a running PostgreSQL database in the generation environment.
+- A dependency lockfile is generated by `npm install`.
+
+Review the configuration and run the application in your own environment before any public production deployment.
+
+## GitHub submission
+
+Create an empty **public** GitHub repository, then run these commands from the project root:
 
 ```bash
 git init
@@ -165,4 +438,6 @@ git remote add origin https://github.com/YOUR_USERNAME/quizarena.git
 git push -u origin main
 ```
 
-Never commit `.env`, database credentials or personal information.
+Replace `YOUR_USERNAME` with your GitHub username.
+
+Before committing, confirm that `.env` and other secret files are excluded by `.gitignore`. Commit `.env.example`, not your real credentials.
